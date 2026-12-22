@@ -304,6 +304,63 @@ export function saveLastSearch(state: PersistedSearch) {
   }
 }
 
+export function parseSearchFromUrl(): PersistedSearch | null {
+  try {
+    const rawHash = window.location.hash.replace(/^#/, '')
+    const rawSearch = window.location.search.replace(/^\?/, '')
+    const raw = rawHash.includes('=') ? rawHash : rawSearch
+    if (!raw) return null
+
+    const params = new URLSearchParams(raw)
+    const q = (params.get('q') || params.get('address') || '').trim()
+    const lat = Number(params.get('lat') || 0)
+    const lng = Number(params.get('lng') || 0)
+    const city = (params.get('city') || '').trim()
+    const county = (params.get('county') || '').trim()
+    const r = Number(params.get('r') || params.get('radius') || 0)
+    const d = Number(params.get('d') || params.get('days') || 0)
+
+    if (!q && (!lat || !lng)) return null
+
+    const label = q || (city ? `${city}, TX` : `${lat.toFixed(3)}, ${lng.toFixed(3)}`)
+    return {
+      place: {
+        label,
+        city,
+        county,
+        lat: Number.isFinite(lat) ? lat : 0,
+        lng: Number.isFinite(lng) ? lng : 0,
+      },
+      radius: r > 0 && r <= 50 ? r : 5,
+      days: d > 0 && d <= 730 ? d : 180,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function syncSearchToUrl(state: PersistedSearch) {
+  try {
+    const params = new URLSearchParams()
+    if (state.place.label) params.set('q', state.place.label)
+    if (state.place.lat && state.place.lng) {
+      params.set('lat', state.place.lat.toFixed(5))
+      params.set('lng', state.place.lng.toFixed(5))
+    }
+    if (state.place.city) params.set('city', state.place.city)
+    if (state.place.county) params.set('county', state.place.county)
+    params.set('r', String(state.radius))
+    params.set('d', String(state.days))
+
+    const nextHash = `#${params.toString()}`
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, '', nextHash)
+    }
+  } catch {
+    // ignore history errors
+  }
+}
+
 export function formatCurrency(amount?: number): string {
   if (!amount || amount <= 0) return ''
   if (amount >= 1_000_000) {

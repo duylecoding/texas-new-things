@@ -262,6 +262,26 @@ body,
   cursor: pointer;
 }
 
+.radius-slider-pill {
+  gap: 8px;
+}
+
+.radius-slider {
+  width: 96px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+.radius-value {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  min-width: 44px;
+  text-align: right;
+}
+
 .refresh-btn {
   height: 36px;
   padding: 0 12px;

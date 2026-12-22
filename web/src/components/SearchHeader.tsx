@@ -216,23 +216,22 @@ export function SearchHeader({
       </div>
 
       <div className="header-controls">
-        <label className="select-pill" htmlFor="radius-select">
+        <label className="select-pill radius-slider-pill" htmlFor="radius-slider">
           <span>Radius</span>
-          <select
-            id="radius-select"
-            value={radius}
+          <input
+            id="radius-slider"
+            className="radius-slider"
+            type="range"
+            min={0.5}
+            max={25}
+            step={0.5}
+            value={Math.min(25, Math.max(0.5, radius))}
             onChange={(e) => onRadiusChange(Number(e.target.value))}
-          >
-            {![1, 2, 5, 10, 15, 25].includes(radius) && (
-              <option value={radius}>{radius.toFixed(1)} mi</option>
-            )}
-            <option value={1}>1 mi</option>
-            <option value={2}>2 mi</option>
-            <option value={5}>5 mi</option>
-            <option value={10}>10 mi</option>
-            <option value={15}>15 mi</option>
-            <option value={25}>25 mi</option>
-          </select>
+            aria-label="Search radius in miles"
+          />
+          <span className="radius-value">
+            {Number.isInteger(radius) ? `${radius} mi` : `${radius.toFixed(1)} mi`}
+          </span>
         </label>
 
         <label className="select-pill" htmlFor="days-select">

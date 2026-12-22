@@ -3,8 +3,10 @@ import {
   fetchDevelopments,
   loadLastSearch,
   loadSavedPlaces,
+  parseSearchFromUrl,
   saveLastSearch,
   savePlaces,
+  syncSearchToUrl,
 } from './api'
 import {
   QUICK_PLACES,
@@ -20,7 +22,7 @@ import { DevelopmentList, type SortKey } from './components/DevelopmentList'
 import { DetailDrawer } from './components/DetailDrawer'
 
 export default function App() {
-  const initial = useMemo(() => loadLastSearch(), [])
+  const initial = useMemo(() => parseSearchFromUrl() ?? loadLastSearch(), [])
   const [currentPlace, setCurrentPlace] = useState<SavedPlace>(
     initial?.place ?? QUICK_PLACES[0]
   )
@@ -74,7 +76,9 @@ export default function App() {
           lng: res.meta.lng,
         }
         setCurrentPlace(resolved)
-        saveLastSearch({ place: resolved, radius: rad, days: lookbackDays })
+        const persisted = { place: resolved, radius: rad, days: lookbackDays }
+        saveLastSearch(persisted)
+        syncSearchToUrl(persisted)
       } catch (err) {
         if ((err as Error).name === 'AbortError') return
         setError((err as Error).message || 'Failed to load Texas filings')
@@ -85,10 +89,23 @@ export default function App() {
     []
   )
 
-  // Initial pull on page load (remembers last searched address)
+  // Initial pull on page load (URL hash takes priority over last search)
   useEffect(() => {
     runSearch(currentPlace, radius, days, false)
-    return () => abortRef.current?.abort()
+    const onHashChange = () => {
+      const parsed = parseSearchFromUrl()
+      if (!parsed) return
+      setSelectedItem(null)
+      setCurrentPlace(parsed.place)
+      setRadius(parsed.radius)
+      setDays(parsed.days)
+      runSearch(parsed.place, parsed.radius, parsed.days, false)
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => {
+      window.removeEventListener('hashchange', onHashChange)
+      abortRef.current?.abort()
+    }
   }, [])
 
   const handleSelectPlace = (place: SavedPlace) => {
