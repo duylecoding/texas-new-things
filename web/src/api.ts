@@ -1,7 +1,119 @@
-import type { DevelopmentsResponse, LocationSuggestion, SavedPlace } from './types'
+import type {
+  Development,
+  DevelopmentsResponse,
+  LocationSuggestion,
+  SavedPlace,
+} from './types'
 
-export async function fetchSuggestions(query: string, signal?: AbortSignal): Promise<LocationSuggestion[]> {
+const IS_STATIC_MODE = import.meta.env.VITE_STATIC_MODE === 'true'
+
+interface StaticSnapshot {
+  generatedAt: string
+  days: number
+  counties: string[]
+  totalItems: number
+  items: Development[]
+}
+
+let cachedSnapshot: StaticSnapshot | null = null
+
+function haversineMiles(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 3958.7613
+  const dLat = ((lat2 - lat1) * Math.PI) / 180
+  const dLng = ((lng2 - lng1) * Math.PI) / 180
+  const r1 = (lat1 * Math.PI) / 180
+  const r2 = (lat2 * Math.PI) / 180
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(r1) * Math.cos(r2) * Math.sin(dLng / 2) * Math.sin(dLng / 2)
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  return Math.round(R * c * 10) / 10
+}
+
+async function suggestNominatimBrowser(
+  query: string,
+  signal?: AbortSignal
+): Promise<LocationSuggestion[]> {
+  const qs = new URLSearchParams({
+    q: query,
+    format: 'json',
+    addressdetails: '1',
+    countrycodes: 'us',
+    viewbox: '-106.65,36.50,-93.51,25.84',
+    bounded: '1',
+    limit: '6',
+  })
+  const res = await fetch(`https://nominatim.openstreetmap.org/search?${qs.toString()}`, {
+    signal,
+    headers: { Accept: 'application/json' },
+  })
+  if (!res.ok) return []
+  const rows = (await res.json()) as Array<{
+    display_name: string
+    lat: string
+    lon: string
+    name?: string
+    address?: {
+      city?: string
+      town?: string
+      village?: string
+      county?: string
+      state?: string
+      postcode?: string
+    }
+  }>
+
+  const results: LocationSuggestion[] = []
+  for (const r of rows) {
+    const addr = r.address ?? {}
+    if (addr.state && addr.state.toLowerCase() !== 'texas' && addr.state.toLowerCase() !== 'tx') {
+      continue
+    }
+    const lat = Number(r.lat)
+    const lng = Number(r.lon)
+    if (Number.isNaN(lat) || Number.isNaN(lng)) continue
+    const city = addr.city || addr.town || addr.village || r.name || ''
+    const county = (addr.county || '').replace(/\s+County$/i, '')
+    const parts = r.display_name.split(',').map((s) => s.trim())
+    const label = parts.length > 2 ? `${parts[0]}, ${parts[1]}, TX` : r.display_name
+    results.push({
+      label,
+      name: r.name || parts[0] || '',
+      city,
+      county,
+      state: 'TX',
+      zip: addr.postcode,
+      lat,
+      lng,
+    })
+  }
+  return results
+}
+
+async function loadSnapshot(forceRefresh: boolean, signal?: AbortSignal): Promise<StaticSnapshot> {
+  if (cachedSnapshot && !forceRefresh) {
+    return cachedSnapshot
+  }
+  const url = forceRefresh
+    ? `./data/texas-snapshot.json?t=${Date.now()}`
+    : './data/texas-snapshot.json'
+  const res = await fetch(url, { signal })
+  if (!res.ok) {
+    throw new Error('Could not load the Texas weekly data snapshot.')
+  }
+  const snap = (await res.json()) as StaticSnapshot
+  cachedSnapshot = snap
+  return snap
+}
+
+export async function fetchSuggestions(
+  query: string,
+  signal?: AbortSignal
+): Promise<LocationSuggestion[]> {
   if (query.trim().length < 2) return []
+  if (IS_STATIC_MODE) {
+    return suggestNominatimBrowser(query.trim(), signal)
+  }
   const params = new URLSearchParams({ q: query.trim() })
   const res = await fetch(`/api/suggest?${params.toString()}`, { signal })
   if (!res.ok) return []
@@ -20,10 +132,111 @@ export interface SearchParams {
   refresh?: boolean
 }
 
+async function fetchDevelopmentsStatic(
+  params: SearchParams,
+  signal?: AbortSignal
+): Promise<DevelopmentsResponse> {
+  const start = performance.now()
+  const wasCached = Boolean(cachedSnapshot && !params.refresh)
+  const snap = await loadSnapshot(Boolean(params.refresh), signal)
+
+  let lat = params.lat ?? 0
+  let lng = params.lng ?? 0
+  let city = params.city ?? ''
+  let county = params.county ?? ''
+  let resolvedLabel = params.address
+
+  if (!lat || !lng) {
+    const matches = await suggestNominatimBrowser(params.address, signal)
+    if (matches.length === 0) {
+      throw new Error('Could not find that Texas location. Try including a city or ZIP code.')
+    }
+    const best = matches[0]
+    lat = best.lat
+    lng = best.lng
+    city = city || best.city
+    county = county || best.county
+    resolvedLabel = best.label
+  }
+
+  const cutoff = new Date()
+  cutoff.setDate(cutoff.getDate() - params.days)
+  const cutoffIso = cutoff.toISOString().slice(0, 10)
+
+  const filtered: Development[] = []
+  let tdlrCount = 0
+  let tabcCount = 0
+
+  for (const raw of snap.items) {
+    if (raw.filedDate && raw.filedDate < cutoffIso) continue
+
+    if (!raw.approximateLocation && raw.lat && raw.lng) {
+      const dist = haversineMiles(lat, lng, raw.lat, raw.lng)
+      if (dist > params.radius) continue
+      const item: Development = { ...raw, distanceMiles: dist }
+      filtered.push(item)
+      if (item.source === 'tdlr') tdlrCount++
+      else tabcCount++
+    } else if (city && raw.city && raw.city.toLowerCase() === city.toLowerCase()) {
+      const item: Development = {
+        ...raw,
+        lat,
+        lng,
+        distanceMiles: 0,
+        approximateLocation: true,
+      }
+      filtered.push(item)
+      if (item.source === 'tdlr') tdlrCount++
+      else tabcCount++
+    }
+  }
+
+  filtered.sort((a, b) => {
+    if (a.filedDate !== b.filedDate) return b.filedDate.localeCompare(a.filedDate)
+    return a.distanceMiles - b.distanceMiles
+  })
+
+  const warnings: string[] = []
+  if (
+    county &&
+    snap.counties.length > 0 &&
+    !snap.counties.some((c) => c.toLowerCase() === county.toLowerCase())
+  ) {
+    warnings.push(
+      `Weekly Pages snapshot covers ${snap.counties.join(', ')} counties. Run the Go server locally for all 254 Texas counties.`
+    )
+  }
+
+  return {
+    meta: {
+      queryAddress: params.address,
+      resolvedLabel: resolvedLabel || `${city}, TX`,
+      city,
+      county,
+      lat,
+      lng,
+      radiusMiles: params.radius,
+      days: params.days,
+      totalFound: filtered.length,
+      tdlrCount,
+      tabcCount,
+      cached: wasCached,
+      fetchMillis: Math.max(1, Math.round(performance.now() - start)),
+      generatedAt: snap.generatedAt,
+      warnings: warnings.length > 0 ? warnings : undefined,
+    },
+    items: filtered,
+  }
+}
+
 export async function fetchDevelopments(
   params: SearchParams,
   signal?: AbortSignal
 ): Promise<DevelopmentsResponse> {
+  if (IS_STATIC_MODE) {
+    return fetchDevelopmentsStatic(params, signal)
+  }
+
   const qs = new URLSearchParams({
     address: params.address,
     radius: String(params.radius),

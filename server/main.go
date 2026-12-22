@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -279,7 +280,18 @@ func spaHandler(staticDir string) http.Handler {
 }
 
 func main() {
+	exportPath := flag.String("export-snapshot", "", "Export static Texas developments JSON snapshot to path and exit")
+	exportDays := flag.Int("days", 180, "Lookback days for snapshot export")
+	flag.Parse()
+
 	app := NewAppServer()
+
+	if *exportPath != "" {
+		if err := app.exportSnapshot(*exportPath, *exportDays); err != nil {
+			log.Fatalf("snapshot export failed: %v", err)
+		}
+		return
+	}
 
 	// Warm TDLR city/county lookup tables asynchronously on startup
 	go func() {

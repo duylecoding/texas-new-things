@@ -1,0 +1,285 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type StaticSnapshot struct {
+	GeneratedAt string        `json:"generatedAt"`
+	Days        int           `json:"days"`
+	Counties    []string      `json:"counties"`
+	TotalItems  int           `json:"totalItems"`
+	Items       []Development `json:"items"`
+}
+
+type targetCounty struct {
+	Name   string
+	Cities []string // priority cities to ensure local coverage (e.g. Leander)
+}
+
+var defaultSnapshotCounties = []targetCounty{
+	{Name: "Williamson", Cities: []string{"Leander", "Cedar Park", "Round Rock", "Georgetown"}},
+	{Name: "Travis", Cities: []string{"Austin"}},
+	{Name: "Hays", Cities: []string{"San Marcos", "Kyle", "Dripping Springs"}},
+	{Name: "Collin", Cities: []string{"Plano", "Frisco", "McKinney"}},
+	{Name: "Dallas", Cities: []string{"Dallas"}},
+	{Name: "Denton", Cities: []string{"Denton", "Lewisville"}},
+	{Name: "Tarrant", Cities: []string{"Fort Worth"}},
+	{Name: "Harris", Cities: []string{"Houston"}},
+	{Name: "Bexar", Cities: []string{"San Antonio"}},
+}
+
+// exportSnapshot fetches recent TDLR TABS + TABC filings across major Texas metro counties,
+// batch-geocodes them, and writes a compact JSON file for GitHub Pages static hosting.
+func (s *AppServer) exportSnapshot(outputPath string, days int) error {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+
+	if err := s.tdlr.EnsureLookups(ctx); err != nil {
+		return fmt.Errorf("load TDLR lookups: %w", err)
+	}
+
+	since := time.Now().AddDate(0, 0, -days).Format("01/02/2006")
+	seenTDLR := make(map[string]bool)
+	var rawTDLR []tdlrListItem
+
+	// 1. Collect TDLR list items politely (sequentially to avoid hammering TDLR)
+	for _, tc := range defaultSnapshotCounties {
+		for _, city := range tc.Cities {
+			if cid := s.tdlr.lookupCityID(city); cid != "" {
+				limit := 35
+				if strings.EqualFold(city, "Leander") {
+					limit = 60
+				}
+				items, err := s.tdlr.queryProjects(ctx, map[string]string{
+					"LocationCity":          cid,
+					"RegistrationDateBegin": since,
+				}, limit)
+				if err != nil {
+					log.Printf("warning: TDLR city %s failed: %v", city, err)
+					continue
+				}
+				for _, it := range items {
+					if it.ProjectNumber != "" && !seenTDLR[it.ProjectNumber] {
+						seenTDLR[it.ProjectNumber] = true
+						rawTDLR = append(rawTDLR, it)
+					}
+				}
+			}
+		}
+		if countyID := s.tdlr.lookupCountyID(tc.Name); countyID != "" {
+			items, err := s.tdlr.queryProjects(ctx, map[string]string{
+				"LocationCounty":        countyID,
+				"RegistrationDateBegin": since,
+			}, 30)
+			if err != nil {
+				log.Printf("warning: TDLR county %s failed: %v", tc.Name, err)
+				continue
+			}
+			for _, it := range items {
+				if it.ProjectNumber != "" && !seenTDLR[it.ProjectNumber] {
+					seenTDLR[it.ProjectNumber] = true
+					rawTDLR = append(rawTDLR, it)
+				}
+			}
+		}
+	}
+
+	log.Printf("collected %d unique TDLR projects; enriching details...", len(rawTDLR))
+
+	// 2. Enrich TDLR detail pages with a polite 10-worker cookieless pool
+	details := make([]tdlrDetail, len(rawTDLR))
+	sem := make(chan struct{}, 10)
+	var wg sync.WaitGroup
+	for i, it := range rawTDLR {
+		wg.Add(1)
+		go func(idx int, pn string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			dCtx, dCancel := context.WithTimeout(ctx, 10*time.Second)
+			defer dCancel()
+			if d, err := s.tdlr.fetchDetail(dCtx, pn); err == nil {
+				details[idx] = d
+			}
+		}(i, it.ProjectNumber)
+	}
+	wg.Wait()
+
+	allItems := make([]Development, 0, len(rawTDLR)+300)
+	for i, it := range rawTDLR {
+		d := details[i]
+		cityStr := d.City
+		if cityStr == "" {
+			cityStr = s.tdlr.cityName(it.City)
+		}
+		countyStr := d.County
+		if countyStr == "" {
+			countyStr = s.tdlr.countyName(it.County)
+		}
+		title := strings.TrimSpace(it.ProjectName)
+		subtitle := strings.TrimSpace(it.FacilityName)
+		if subtitle == "*" || strings.EqualFold(subtitle, title) {
+			subtitle = ""
+		}
+		if title == "" {
+			title = subtitle
+			subtitle = ""
+		}
+		filed := it.ProjectCreatedOn
+		if len(filed) >= 10 {
+			filed = filed[:10]
+		}
+		cat, catLabel, highlight := classifyDevelopment(title, subtitle, d.ScopeOfWork, "", SourceTDLR)
+		status := d.Status
+		if status == "" {
+			status = tdlrStatus(it.ProjectStatus)
+		}
+		allItems = append(allItems, Development{
+			ID:             "tdlr-" + it.ProjectNumber,
+			Source:         SourceTDLR,
+			SourceLabel:    "TDLR Construction",
+			Title:          title,
+			Subtitle:       subtitle,
+			Category:       cat,
+			CategoryLabel:  catLabel,
+			IsHighlight:    highlight,
+			Address:        strings.TrimSpace(d.Address),
+			City:           cityStr,
+			County:         countyStr,
+			Zip:            d.Zip,
+			FiledDate:      filed,
+			StartDate:      d.StartDate,
+			CompletionDate: d.CompletionDate,
+			EstimatedCost:  it.EstimatedCost,
+			SquareFootage:  d.SquareFootage,
+			WorkType:       tdlrWorkType(it.TypeOfWork),
+			Status:         status,
+			ScopeOfWork:    d.ScopeOfWork,
+			Owner:          d.Owner,
+			Tenant:         d.Tenant,
+			DesignFirm:     d.DesignFirm,
+			SourceURL:      "https://www.tdlr.texas.gov/TABS/Search/Project/" + it.ProjectNumber,
+		})
+	}
+
+	// 3. Collect TABC filings per county
+	var tabcMu sync.Mutex
+	var tabcWg sync.WaitGroup
+	tabcSem := make(chan struct{}, 4)
+	for _, tc := range defaultSnapshotCounties {
+		tabcWg.Add(1)
+		go func(countyName string) {
+			defer tabcWg.Done()
+			tabcSem <- struct{}{}
+			defer func() { <-tabcSem }()
+			items, err := s.tabc.Search(ctx, "", countyName, days)
+			if err != nil {
+				log.Printf("warning: TABC county %s failed: %v", countyName, err)
+				return
+			}
+			tabcMu.Lock()
+			allItems = append(allItems, items...)
+			tabcMu.Unlock()
+		}(tc.Name)
+	}
+	tabcWg.Wait()
+
+	log.Printf("batch geocoding %d total items via US Census Geocoder...", len(allItems))
+
+	// 4. Single-shot US Census Batch Geocoding (no Photon spam)
+	var uncached []geocodeRequest
+	seenKeys := make(map[string]bool)
+	for i := range allItems {
+		street := cleanStreetForGeocoder(allItems[i].Address)
+		if street == "" {
+			continue
+		}
+		key := geocodeKey(street, allItems[i].City, allItems[i].Zip)
+		if !seenKeys[key] {
+			seenKeys[key] = true
+			uncached = append(uncached, geocodeRequest{
+				idx:    i,
+				key:    key,
+				street: street,
+				city:   allItems[i].City,
+				zip:    allItems[i].Zip,
+			})
+		}
+	}
+
+	// Census batch supports up to 10,000 rows per call; chunk in 400s for speed & reliability
+	for startIdx := 0; startIdx < len(uncached); startIdx += 400 {
+		endIdx := startIdx + 400
+		if endIdx > len(uncached) {
+			endIdx = len(uncached)
+		}
+		cCtx, cCancel := context.WithTimeout(ctx, 25*time.Second)
+		s.geocoder.runCensusBatch(cCtx, uncached[startIdx:endIdx])
+		cCancel()
+	}
+
+	s.geocoder.mu.RLock()
+	matched := 0
+	for i := range allItems {
+		street := cleanStreetForGeocoder(allItems[i].Address)
+		if street == "" {
+			allItems[i].ApproximateLocation = true
+			continue
+		}
+		key := geocodeKey(street, allItems[i].City, allItems[i].Zip)
+		if pt, ok := s.geocoder.cache[key]; ok {
+			allItems[i].Lat = pt.Lat
+			allItems[i].Lng = pt.Lng
+			allItems[i].ApproximateLocation = false
+			matched++
+		} else {
+			allItems[i].ApproximateLocation = true
+		}
+	}
+	s.geocoder.mu.RUnlock()
+
+	sort.Slice(allItems, func(i, j int) bool {
+		return allItems[i].FiledDate > allItems[j].FiledDate
+	})
+
+	countyNames := make([]string, 0, len(defaultSnapshotCounties))
+	for _, tc := range defaultSnapshotCounties {
+		countyNames = append(countyNames, tc.Name)
+	}
+
+	snap := StaticSnapshot{
+		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		Days:        days,
+		Counties:    countyNames,
+		TotalItems:  len(allItems),
+		Items:       allItems,
+	}
+
+	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(outputPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	enc := json.NewEncoder(f)
+	if err := enc.Encode(snap); err != nil {
+		return err
+	}
+
+	log.Printf("exported %d filings (%d exact geocoded) to %s in %s", len(allItems), matched, outputPath, time.Since(start).Round(time.Millisecond))
+	return nil
+}

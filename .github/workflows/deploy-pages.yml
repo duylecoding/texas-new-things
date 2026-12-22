@@ -1,0 +1,64 @@
+name: Deploy Texas New Things to GitHub Pages
+
+on:
+  push:
+    branches: ['main']
+  schedule:
+    # Runs once a week on Mondays at 13:00 UTC (7:00 AM CST / 8:00 AM CDT)
+    - cron: '0 13 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages'
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Export weekly Texas TDLR & TABC snapshot
+        working-directory: server
+        run: go run . --export-snapshot ../web/public/data/texas-snapshot.json --days 180
+
+      - name: Install frontend dependencies & build static site
+        working-directory: web
+        env:
+          VITE_STATIC_MODE: 'true'
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
