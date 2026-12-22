@@ -49,13 +49,14 @@ body,
 
 /* Header */
 .top-header {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 12px 20px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-hairline);
-  z-index: 30;
+  z-index: 1100;
   flex-wrap: wrap;
 }
 
@@ -592,7 +593,7 @@ body,
   position: fixed;
   inset: 0;
   background: rgba(22, 24, 26, 0.28);
-  z-index: 600;
+  z-index: 1500;
   display: flex;
   justify-content: flex-end;
 }
