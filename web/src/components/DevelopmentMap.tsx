@@ -15,13 +15,6 @@ interface DevelopmentMapProps {
   onHover: (id: string | null) => void
 }
 
-// Deterministic tiny spiral offset so multiple approximate city-center pins don't overlap identically
-function approxOffset(index: number): [number, number] {
-  const angle = index * 2.39996 // golden angle
-  const r = 0.0022 * Math.sqrt(index + 1)
-  return [Math.cos(angle) * r, Math.sin(angle) * r]
-}
-
 export function DevelopmentMap({
   centerLat,
   centerLng,
@@ -106,23 +99,18 @@ export function DevelopmentMap({
       })
       .addTo(group)
 
-    let approxIdx = 0
     items.forEach((item) => {
-      let lat = item.lat
-      let lng = item.lng
-      if (item.approximateLocation) {
-        const [dLat, dLng] = approxOffset(approxIdx++)
-        lat += dLat
-        lng += dLng
+      if (item.approximateLocation || !item.lat || !item.lng) {
+        return
       }
+      const lat = item.lat
+      const lng = item.lng
 
       const cat = CATEGORY_META[item.category] ?? CATEGORY_META.mixed_use
       const isActive = item.id === selectedId || item.id === hoveredId
       const icon = L.divIcon({
         className: '',
-        html: `<div class="tnt-marker-pin ${isActive ? 'active' : ''}" style="background:${cat.color};${
-          item.approximateLocation ? 'opacity:0.8;' : ''
-        }"></div>`,
+        html: `<div class="tnt-marker-pin ${isActive ? 'active' : ''}" style="background:${cat.color};"></div>`,
         iconSize: [16, 16],
         iconAnchor: [8, 8],
       })

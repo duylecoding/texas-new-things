@@ -465,7 +465,149 @@ func (g *Geocoder) runCensusBatch(ctx context.Context, items []geocodeRequest) {
 	}
 }
 
+type arcgisGeocodeResp struct {
+	Candidates []struct {
+		Address  string  `json:"address"`
+		Score    float64 `json:"score"`
+		Location struct {
+			X float64 `json:"x"` // lng
+			Y float64 `json:"y"` // lat
+		} `json:"location"`
+	} `json:"candidates"`
+}
+
+func (g *Geocoder) geocodeArcGIS(ctx context.Context, street, city, zip string) (GeoPoint, bool) {
+	singleLine := strings.TrimSpace(fmt.Sprintf("%s, %s, TX %s", street, city, zip))
+	if street == "" {
+		return GeoPoint{}, false
+	}
+	params := url.Values{}
+	params.Set("SingleLine", singleLine)
+	params.Set("f", "json")
+	params.Set("maxLocations", "1")
+	params.Set("countryCode", "USA")
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?"+params.Encode(), nil)
+	if err != nil {
+		return GeoPoint{}, false
+	}
+	req.Header.Set("User-Agent", "TexasNewThings/1.0")
+
+	resp, err := g.httpClient.Do(req)
+	if err != nil {
+		return GeoPoint{}, false
+	}
+	defer resp.Body.Close()
+
+	var parsed arcgisGeocodeResp
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil || len(parsed.Candidates) == 0 {
+		return GeoPoint{}, false
+	}
+	best := parsed.Candidates[0]
+	// Require high confidence street/rooftop match (avoid city-centroid fallbacks)
+	if best.Score < 82 {
+		return GeoPoint{}, false
+	}
+	// Sanity-check coordinates are inside Texas bounding box
+	if best.Location.Y < 25.5 || best.Location.Y > 36.8 || best.Location.X < -107.0 || best.Location.X > -93.0 {
+		return GeoPoint{}, false
+	}
+	return GeoPoint{Lat: best.Location.Y, Lng: best.Location.X}, true
+}
+
+func (g *Geocoder) BatchGeocodeArcGIS(ctx context.Context, items []Development, workers int) int {
+	if workers <= 0 {
+		workers = 14
+	}
+	var uncached []geocodeRequest
+	seenKeys := make(map[string]bool)
+
+	g.mu.RLock()
+	for i := range items {
+		if items[i].Lat != 0 && items[i].Lng != 0 {
+			continue
+		}
+		street := cleanStreetForGeocoder(items[i].Address)
+		if street == "" {
+			continue
+		}
+		key := geocodeKey(street, items[i].City, items[i].Zip)
+		if pt, ok := g.cache[key]; ok {
+			items[i].Lat = pt.Lat
+			items[i].Lng = pt.Lng
+			items[i].ApproximateLocation = false
+			continue
+		}
+		if g.misses[key] {
+			continue
+		}
+		if !seenKeys[key] {
+			seenKeys[key] = true
+			uncached = append(uncached, geocodeRequest{
+				idx:    i,
+				key:    key,
+				street: street,
+				city:   items[i].City,
+				zip:    items[i].Zip,
+			})
+		}
+	}
+	g.mu.RUnlock()
+
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for _, u := range uncached {
+		wg.Add(1)
+		go func(item geocodeRequest) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			aCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			defer cancel()
+			if pt, ok := g.geocodeArcGIS(aCtx, item.street, item.city, item.zip); ok {
+				g.mu.Lock()
+				g.cache[item.key] = pt
+				g.mu.Unlock()
+			} else {
+				g.mu.Lock()
+				g.misses[item.key] = true
+				g.mu.Unlock()
+			}
+		}(u)
+	}
+	wg.Wait()
+
+	matched := 0
+	g.mu.RLock()
+	for i := range items {
+		if items[i].Lat != 0 && items[i].Lng != 0 {
+			items[i].ApproximateLocation = false
+			matched++
+			continue
+		}
+		street := cleanStreetForGeocoder(items[i].Address)
+		if street == "" {
+			items[i].ApproximateLocation = true
+			continue
+		}
+		key := geocodeKey(street, items[i].City, items[i].Zip)
+		if pt, ok := g.cache[key]; ok {
+			items[i].Lat = pt.Lat
+			items[i].Lng = pt.Lng
+			items[i].ApproximateLocation = false
+			matched++
+		} else {
+			items[i].ApproximateLocation = true
+		}
+	}
+	g.mu.RUnlock()
+	return matched
+}
+
 func (g *Geocoder) geocodePhotonSingle(ctx context.Context, street, city, zip string, biasLat, biasLng float64) (GeoPoint, bool, bool) {
+	if pt, ok := g.geocodeArcGIS(ctx, street, city, zip); ok {
+		return pt, true, false
+	}
 	query := strings.TrimSpace(fmt.Sprintf("%s, %s, TX %s", street, city, zip))
 	params := url.Values{}
 	params.Set("q", query)

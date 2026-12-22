@@ -42,7 +42,7 @@ var defaultSnapshotCounties = []targetCounty{
 // batch-geocodes them, and writes a compact JSON file for GitHub Pages static hosting.
 func (s *AppServer) exportSnapshot(outputPath string, days int) error {
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
 	if err := s.tdlr.EnsureLookups(ctx); err != nil {
@@ -97,9 +97,9 @@ func (s *AppServer) exportSnapshot(outputPath string, days int) error {
 
 	log.Printf("collected %d unique TDLR projects; enriching details...", len(rawTDLR))
 
-	// 2. Enrich TDLR detail pages with a polite 10-worker cookieless pool
+	// 2. Enrich TDLR detail pages with a 20-worker cookieless pool
 	details := make([]tdlrDetail, len(rawTDLR))
-	sem := make(chan struct{}, 10)
+	sem := make(chan struct{}, 20)
 	var wg sync.WaitGroup
 	for i, it := range rawTDLR {
 		wg.Add(1)
@@ -195,59 +195,8 @@ func (s *AppServer) exportSnapshot(outputPath string, days int) error {
 	}
 	tabcWg.Wait()
 
-	log.Printf("batch geocoding %d total items via US Census Geocoder...", len(allItems))
-
-	// 4. Single-shot US Census Batch Geocoding (no Photon spam)
-	var uncached []geocodeRequest
-	seenKeys := make(map[string]bool)
-	for i := range allItems {
-		street := cleanStreetForGeocoder(allItems[i].Address)
-		if street == "" {
-			continue
-		}
-		key := geocodeKey(street, allItems[i].City, allItems[i].Zip)
-		if !seenKeys[key] {
-			seenKeys[key] = true
-			uncached = append(uncached, geocodeRequest{
-				idx:    i,
-				key:    key,
-				street: street,
-				city:   allItems[i].City,
-				zip:    allItems[i].Zip,
-			})
-		}
-	}
-
-	// Census batch supports up to 10,000 rows per call; chunk in 400s for speed & reliability
-	for startIdx := 0; startIdx < len(uncached); startIdx += 400 {
-		endIdx := startIdx + 400
-		if endIdx > len(uncached) {
-			endIdx = len(uncached)
-		}
-		cCtx, cCancel := context.WithTimeout(ctx, 25*time.Second)
-		s.geocoder.runCensusBatch(cCtx, uncached[startIdx:endIdx])
-		cCancel()
-	}
-
-	s.geocoder.mu.RLock()
-	matched := 0
-	for i := range allItems {
-		street := cleanStreetForGeocoder(allItems[i].Address)
-		if street == "" {
-			allItems[i].ApproximateLocation = true
-			continue
-		}
-		key := geocodeKey(street, allItems[i].City, allItems[i].Zip)
-		if pt, ok := s.geocoder.cache[key]; ok {
-			allItems[i].Lat = pt.Lat
-			allItems[i].Lng = pt.Lng
-			allItems[i].ApproximateLocation = false
-			matched++
-		} else {
-			allItems[i].ApproximateLocation = true
-		}
-	}
-	s.geocoder.mu.RUnlock()
+	log.Printf("geocoding %d total items via ArcGIS World Geocoder...", len(allItems))
+	matched := s.geocoder.BatchGeocodeArcGIS(ctx, allItems, 16)
 
 	sort.Slice(allItems, func(i, j int) bool {
 		return allItems[i].FiledDate > allItems[j].FiledDate
