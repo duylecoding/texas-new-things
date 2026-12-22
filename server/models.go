@@ -19,6 +19,7 @@ const (
 	SourceTABCPending Source = "tabc_pending"
 	SourceTABCActive  Source = "tabc_active"
 	SourceComptroller Source = "comptroller"
+	SourceCityGIS     Source = "city_gis"
 )
 
 type LocationSuggestion struct {
@@ -61,7 +62,17 @@ type Development struct {
 	Tenant              string   `json:"tenant,omitempty"`
 	DesignFirm          string   `json:"designFirm,omitempty"`
 	LicenseType         string   `json:"licenseType,omitempty"`
+	BrochureURL         string   `json:"brochureUrl,omitempty"`
 	SourceURL           string   `json:"sourceUrl"`
+}
+
+type NewsArticle struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Source      string `json:"source"`
+	PublishedAt string `json:"publishedAt"`
+	URL         string `json:"url"`
+	Metro       string `json:"metro"`
 }
 
 type SearchMeta struct {

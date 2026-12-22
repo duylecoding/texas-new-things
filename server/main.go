@@ -26,6 +26,8 @@ type AppServer struct {
 	tdlr        *TDLRClient
 	tabc        *TABCClient
 	comptroller *ComptrollerClient
+	gis         *CityGISClient
+	news        *NewsClient
 	geocoder    *Geocoder
 
 	cacheMu sync.RWMutex
@@ -37,6 +39,8 @@ func NewAppServer() *AppServer {
 		tdlr:        NewTDLRClient(),
 		tabc:        NewTABCClient(),
 		comptroller: NewComptrollerClient(),
+		gis:         NewCityGISClient(),
+		news:        NewNewsClient(),
 		geocoder:    NewGeocoder(),
 		cache:       make(map[string]cachedRegion),
 	}
@@ -168,12 +172,13 @@ func (s *AppServer) handleDevelopments(w http.ResponseWriter, r *http.Request) {
 			tdlrItems []Development
 			tabcItems []Development
 			compItems []Development
+			gisItems  []Development
 			tdlrErr   error
 			tabcErr   error
 			compErr   error
 		)
 
-		wg.Add(3)
+		wg.Add(4)
 		go func() {
 			defer wg.Done()
 			tdlrItems, tdlrErr = s.tdlr.Search(ctx, city, county, days, radius)
@@ -185,6 +190,10 @@ func (s *AppServer) handleDevelopments(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer wg.Done()
 			compItems, compErr = s.comptroller.Search(ctx, city, days, 45)
+		}()
+		go func() {
+			defer wg.Done()
+			gisItems = s.gis.Search(ctx, city, county, days)
 		}()
 		wg.Wait()
 
@@ -198,7 +207,8 @@ func (s *AppServer) handleDevelopments(w http.ResponseWriter, r *http.Request) {
 			warnings = append(warnings, "Texas Comptroller partially unavailable: "+compErr.Error())
 		}
 
-		rawItems = make([]Development, 0, len(tdlrItems)+len(tabcItems)+len(compItems))
+		rawItems = make([]Development, 0, len(tdlrItems)+len(tabcItems)+len(compItems)+len(gisItems))
+		rawItems = append(rawItems, gisItems...)
 		rawItems = append(rawItems, tdlrItems...)
 		rawItems = append(rawItems, tabcItems...)
 		rawItems = append(rawItems, compItems...)
@@ -279,6 +289,25 @@ func (s *AppServer) handleDevelopments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (s *AppServer) handleNews(w http.ResponseWriter, r *http.Request) {
+	city := strings.TrimSpace(r.URL.Query().Get("city"))
+	county := strings.TrimSpace(r.URL.Query().Get("county"))
+	metro := metroForLocation(city, county)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+
+	articles, err := s.news.FetchMetroNews(ctx, metro, 24)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "News fetch failed: " + err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"metro":    metro,
+		"articles": articles,
+	})
+}
+
 func spaHandler(staticDir string) http.Handler {
 	fs := http.FileServer(http.Dir(staticDir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -320,6 +349,7 @@ func main() {
 	mux.HandleFunc("GET /api/health", app.handleHealth)
 	mux.HandleFunc("GET /api/suggest", app.handleSuggest)
 	mux.HandleFunc("GET /api/developments", app.handleDevelopments)
+	mux.HandleFunc("GET /api/news", app.handleNews)
 
 	staticDir := os.Getenv("STATIC_DIR")
 	if staticDir == "" {

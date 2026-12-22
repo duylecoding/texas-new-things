@@ -138,6 +138,22 @@ export function DetailDrawer({ item, onClose }: DetailDrawerProps) {
                 </>
               )}
 
+              {item.brochureUrl && (
+                <>
+                  <dt>Brochure</dt>
+                  <dd>
+                    <a
+                      href={item.brochureUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="drawer-inline-link"
+                    >
+                      Leasing Flyer / Brochure ↗
+                    </a>
+                  </dd>
+                </>
+              )}
+
               <dt>Distance</dt>
               <dd>
                 {item.approximateLocation

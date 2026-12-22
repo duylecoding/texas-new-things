@@ -7,7 +7,7 @@ export type Category =
   | 'office_industrial'
   | 'civic_other'
 
-export type Source = 'tdlr' | 'tabc_pending' | 'tabc_active' | 'comptroller'
+export type Source = 'tdlr' | 'tabc_pending' | 'tabc_active' | 'comptroller' | 'city_gis'
 
 export interface LocationSuggestion {
   label: string
@@ -49,7 +49,17 @@ export interface Development {
   tenant?: string
   designFirm?: string
   licenseType?: string
+  brochureUrl?: string
   sourceUrl: string
+}
+
+export interface NewsArticle {
+  id: string
+  title: string
+  source: string
+  publishedAt: string
+  url: string
+  metro: string
 }
 
 export interface SearchMeta {

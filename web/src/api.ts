@@ -2,6 +2,7 @@ import type {
   Development,
   DevelopmentsResponse,
   LocationSuggestion,
+  NewsArticle,
   SavedPlace,
 } from './types'
 
@@ -13,6 +14,7 @@ interface StaticSnapshot {
   counties: string[]
   totalItems: number
   items: Development[]
+  newsByMetro?: Record<string, NewsArticle[]>
 }
 
 let cachedSnapshot: StaticSnapshot | null = null
@@ -256,6 +258,52 @@ export async function fetchDevelopments(
     throw new Error(body.error || 'Failed to load developments')
   }
   return body as DevelopmentsResponse
+}
+
+function metroForLocation(city?: string, county?: string): string {
+  const c = (city || '').trim().toLowerCase()
+  const co = (county || '').trim().toLowerCase()
+  if (
+    ['williamson', 'travis', 'hays'].includes(co) ||
+    ['leander', 'cedar park', 'austin', 'round rock', 'georgetown', 'kyle', 'san marcos'].includes(c)
+  ) {
+    return 'austin'
+  }
+  if (
+    ['collin', 'dallas', 'denton', 'tarrant'].includes(co) ||
+    ['plano', 'frisco', 'mckinney', 'dallas', 'fort worth', 'denton'].includes(c)
+  ) {
+    return 'dfw'
+  }
+  if (
+    ['harris', 'fort bend', 'montgomery'].includes(co) ||
+    ['houston', 'katy', 'sugar land', 'the woodlands'].includes(c)
+  ) {
+    return 'houston'
+  }
+  if (co === 'bexar' || c === 'san antonio') {
+    return 'san_antonio'
+  }
+  return 'austin'
+}
+
+export async function fetchNews(
+  city?: string,
+  county?: string,
+  signal?: AbortSignal
+): Promise<NewsArticle[]> {
+  if (IS_STATIC_MODE) {
+    const snap = await loadSnapshot(false, signal)
+    const metro = metroForLocation(city, county)
+    return snap.newsByMetro?.[metro] ?? []
+  }
+  const qs = new URLSearchParams()
+  if (city) qs.set('city', city)
+  if (county) qs.set('county', county)
+  const res = await fetch(`/api/news?${qs.toString()}`, { signal })
+  if (!res.ok) return []
+  const body = await res.json()
+  return (body.articles ?? []) as NewsArticle[]
 }
 
 const STORAGE_SAVED_KEY = 'tnt_saved_places_v1'

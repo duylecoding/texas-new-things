@@ -6,8 +6,8 @@ interface FilterBarProps {
   onToggleCurated: () => void
   selectedCategory: Category | 'all'
   onSelectCategory: (cat: Category | 'all') => void
-  sourceFilter: 'all' | 'tdlr' | 'tabc' | 'comptroller'
-  onSelectSource: (src: 'all' | 'tdlr' | 'tabc' | 'comptroller') => void
+  sourceFilter: 'all' | 'tdlr' | 'tabc' | 'comptroller' | 'city_gis'
+  onSelectSource: (src: 'all' | 'tdlr' | 'tabc' | 'comptroller' | 'city_gis') => void
   keyword: string
   onKeywordChange: (val: string) => void
   categoryCounts: Record<string, number>
@@ -118,6 +118,14 @@ export function FilterBar({
         }
       >
         <span>Sales Tax</span>
+      </button>
+      <button
+        id="source-gis-btn"
+        type="button"
+        className={`chip ${sourceFilter === 'city_gis' ? 'active' : ''}`}
+        onClick={() => onSelectSource(sourceFilter === 'city_gis' ? 'all' : 'city_gis')}
+      >
+        <span>City GIS</span>
       </button>
 
       <div className="filter-search">

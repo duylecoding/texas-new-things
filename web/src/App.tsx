@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   fetchDevelopments,
+  fetchNews,
   loadLastSearch,
   loadSavedPlaces,
   parseSearchFromUrl,
@@ -13,6 +14,7 @@ import {
   type Category,
   type Development,
   type DevelopmentsResponse,
+  type NewsArticle,
   type SavedPlace,
 } from './types'
 import { SearchHeader } from './components/SearchHeader'
@@ -31,12 +33,16 @@ export default function App() {
   const [days, setDays] = useState<number>(initial?.days ?? 180)
 
   const [data, setData] = useState<DevelopmentsResponse | null>(null)
+  const [news, setNews] = useState<NewsArticle[]>([])
+  const [newsLoading, setNewsLoading] = useState<boolean>(false)
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
 
   const [curatedOnly, setCuratedOnly] = useState<boolean>(true)
   const [selectedCategory, setSelectedCategory] = useState<Category | 'all'>('all')
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'tdlr' | 'tabc' | 'comptroller'>('all')
+  const [sourceFilter, setSourceFilter] = useState<
+    'all' | 'tdlr' | 'tabc' | 'comptroller' | 'city_gis'
+  >('all')
   const [keyword, setKeyword] = useState<string>('')
   const [sortBy, setSortBy] = useState<SortKey>('newest')
 
@@ -79,6 +85,12 @@ export default function App() {
         const persisted = { place: resolved, radius: rad, days: lookbackDays }
         saveLastSearch(persisted)
         syncSearchToUrl(persisted)
+
+        setNewsLoading(true)
+        fetchNews(resolved.city, resolved.county, controller.signal)
+          .then((articles) => setNews(articles))
+          .catch(() => {})
+          .finally(() => setNewsLoading(false))
       } catch (err) {
         if ((err as Error).name === 'AbortError') return
         setError((err as Error).message || 'Failed to load Texas filings')
@@ -148,7 +160,8 @@ export default function App() {
     if (sourceFilter === 'all') return true
     if (sourceFilter === 'tdlr') return src === 'tdlr'
     if (sourceFilter === 'tabc') return src === 'tabc_pending' || src === 'tabc_active'
-    return src === 'comptroller'
+    if (sourceFilter === 'comptroller') return src === 'comptroller'
+    return src === 'city_gis'
   }
 
   const categoryCounts = useMemo(() => {
@@ -253,6 +266,8 @@ export default function App() {
         <DevelopmentList
           items={filteredItems}
           totalCount={allItems.length}
+          news={news}
+          newsLoading={newsLoading}
           loading={loading}
           error={error}
           warnings={data?.meta.warnings}

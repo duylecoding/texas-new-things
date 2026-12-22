@@ -14,11 +14,12 @@ import (
 )
 
 type StaticSnapshot struct {
-	GeneratedAt string        `json:"generatedAt"`
-	Days        int           `json:"days"`
-	Counties    []string      `json:"counties"`
-	TotalItems  int           `json:"totalItems"`
-	Items       []Development `json:"items"`
+	GeneratedAt string                   `json:"generatedAt"`
+	Days        int                      `json:"days"`
+	Counties    []string                 `json:"counties"`
+	TotalItems  int                      `json:"totalItems"`
+	Items       []Development            `json:"items"`
+	NewsByMetro map[string][]NewsArticle `json:"newsByMetro,omitempty"`
 }
 
 type targetCounty struct {
@@ -228,6 +229,31 @@ func (s *AppServer) exportSnapshot(outputPath string, days int) error {
 	}
 	compWg.Wait()
 
+	// 5. Collect City GIS / Economic Development Projects (Leander & Austin)
+	if leanderGIS, err := s.gis.FetchLeanderProjects(ctx); err == nil {
+		log.Printf("collected %d Leander GIS economic development projects", len(leanderGIS))
+		allItems = append(allItems, leanderGIS...)
+	} else {
+		log.Printf("warning: Leander GIS failed: %v", err)
+	}
+	if austinGIS, err := s.gis.FetchAustinCommercialPermits(ctx, days, 40); err == nil {
+		log.Printf("collected %d Austin commercial permits", len(austinGIS))
+		allItems = append(allItems, austinGIS...)
+	} else {
+		log.Printf("warning: Austin GIS permits failed: %v", err)
+	}
+
+	// 6. Collect Local News RSS per Texas metro (Community Impact, Eater, CultureMap, Business Journal)
+	newsByMetro := make(map[string][]NewsArticle)
+	for _, metro := range []string{"austin", "dfw", "houston", "san_antonio"} {
+		if articles, err := s.news.FetchMetroNews(ctx, metro, 24); err == nil {
+			newsByMetro[metro] = articles
+			log.Printf("collected %d local news articles for %s", len(articles), metro)
+		} else {
+			log.Printf("warning: news for %s failed: %v", metro, err)
+		}
+	}
+
 	log.Printf("geocoding %d total items via ArcGIS World Geocoder...", len(allItems))
 	matched := s.geocoder.BatchGeocodeArcGIS(ctx, allItems, 16)
 
@@ -246,6 +272,7 @@ func (s *AppServer) exportSnapshot(outputPath string, days int) error {
 		Counties:    countyNames,
 		TotalItems:  len(allItems),
 		Items:       allItems,
+		NewsByMetro: newsByMetro,
 	}
 
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
