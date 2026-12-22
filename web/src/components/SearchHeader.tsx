@@ -31,6 +31,7 @@ export function SearchHeader({
   onRefresh,
 }: SearchHeaderProps) {
   const [inputValue, setInputValue] = useState(currentPlace.label)
+  const [draftRadius, setDraftRadius] = useState(radius)
   const [open, setOpen] = useState(false)
   const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([])
   const [suggestLoading, setSuggestLoading] = useState(false)
@@ -39,6 +40,10 @@ export function SearchHeader({
   useEffect(() => {
     setInputValue(currentPlace.label)
   }, [currentPlace.label])
+
+  useEffect(() => {
+    setDraftRadius(radius)
+  }, [radius])
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -225,12 +230,28 @@ export function SearchHeader({
             min={0.5}
             max={25}
             step={0.5}
-            value={Math.min(25, Math.max(0.5, radius))}
-            onChange={(e) => onRadiusChange(Number(e.target.value))}
+            value={Math.min(25, Math.max(0.5, draftRadius))}
+            onChange={(e) => setDraftRadius(Number(e.target.value))}
+            onPointerUp={() => {
+              if (draftRadius !== radius) onRadiusChange(draftRadius)
+            }}
+            onTouchEnd={() => {
+              if (draftRadius !== radius) onRadiusChange(draftRadius)
+            }}
+            onKeyUp={(e) => {
+              if (
+                ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(
+                  e.key
+                ) &&
+                draftRadius !== radius
+              ) {
+                onRadiusChange(draftRadius)
+              }
+            }}
             aria-label="Search radius in miles"
           />
           <span className="radius-value">
-            {Number.isInteger(radius) ? `${radius} mi` : `${radius.toFixed(1)} mi`}
+            {Number.isInteger(draftRadius) ? `${draftRadius} mi` : `${draftRadius.toFixed(1)} mi`}
           </span>
         </label>
 
