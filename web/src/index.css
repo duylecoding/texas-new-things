@@ -588,6 +588,26 @@ body,
   font-weight: 600;
 }
 
+.learn-more-link {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.learn-more-link:hover {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
 /* Detail Drawer */
 .detail-backdrop {
   position: fixed;

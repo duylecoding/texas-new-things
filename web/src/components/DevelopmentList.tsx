@@ -1,6 +1,6 @@
-import { Calendar, Loader2, MapPin, Building2 } from 'lucide-react'
+import { Calendar, ExternalLink, Loader2, MapPin, Building2 } from 'lucide-react'
 import { CATEGORY_META, type Development } from '../types'
-import { formatCurrency, formatDateShort } from '../api'
+import { buildLearnMoreUrl, formatCurrency, formatDateShort } from '../api'
 
 export type SortKey = 'newest' | 'closest' | 'budget'
 
@@ -142,6 +142,17 @@ export function DevelopmentList({
                   {item.completionDate ? (
                     <span>Est. {item.completionDate}</span>
                   ) : null}
+                  <a
+                    href={buildLearnMoreUrl(item)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="learn-more-link"
+                    onClick={(e) => e.stopPropagation()}
+                    title={`Search what ${item.title} is`}
+                  >
+                    <span>What is this?</span>
+                    <ExternalLink size={11} />
+                  </a>
                 </div>
               </article>
             )

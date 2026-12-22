@@ -322,3 +322,52 @@ export function formatDateShort(iso?: string): string {
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
+
+export function cleanBrandName(title: string, city?: string): string {
+  let name = title.trim()
+  // Remove store numbers like "#6121" or "(02)"
+  name = name.replace(/\s*#\d+\b/g, '')
+  name = name.replace(/\s*\(\d+\)\s*/g, ' ')
+  // Remove trailing "- Leander, TX", "- Austin", ", Leander"
+  if (city) {
+    const escapedCity = city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    name = name.replace(new RegExp(`\\s*[-,]\\s*${escapedCity}(?:,?\\s*TX)?\\s*$`, 'i'), '')
+  }
+  name = name.replace(/\s*[-,]?\s*\bTX\b\s*$/i, '')
+  // Remove legal suffixes & construction suffixes
+  name = name.replace(/\b(LLC|L\.L\.C\.|Inc\.?|Corp\.?|Ltd\.?|LP|LLP|PLLC)\b/gi, '')
+  name = name.replace(/\s*[-,]?\s*\b(Phase\s+\w+|Bldg\.?\s+\w+|Building\s+\w+|Suite\s+\w+|Ste\.?\s+\w+|Fresh Wave\s+\w+)\b/gi, '')
+  name = name.replace(/\s{2,}/g, ' ').replace(/[-,\s]+$/g, '').trim()
+  return name || title.trim()
+}
+
+export function buildLearnMoreUrl(item: Development): string {
+  const brand = cleanBrandName(item.title, item.city)
+  const wordCount = brand.split(/\s+/).filter(Boolean).length
+
+  let hint = ''
+  if (wordCount <= 2) {
+    switch (item.category) {
+      case 'food_drink':
+        hint = 'restaurant'
+        break
+      case 'retail':
+        hint = 'store'
+        break
+      case 'entertainment':
+        hint = item.city ? `${item.city} TX` : 'Texas'
+        break
+      case 'fitness_medical':
+        hint = 'clinic fitness'
+        break
+      default:
+        hint = item.city ? `${item.city} TX` : 'Texas'
+    }
+  } else if (item.city && !brand.toLowerCase().includes(item.city.toLowerCase())) {
+    hint = `${item.city} TX`
+  }
+
+  const query = hint ? `${brand} ${hint}` : brand
+  return `https://www.google.com/search?q=${encodeURIComponent(query)}`
+}
+

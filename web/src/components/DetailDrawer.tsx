@@ -1,6 +1,6 @@
-import { ExternalLink, MapPin, X } from 'lucide-react'
+import { ExternalLink, MapPin, Search, X } from 'lucide-react'
 import { CATEGORY_META, type Development } from '../types'
-import { formatCurrency, formatDateShort } from '../api'
+import { buildLearnMoreUrl, cleanBrandName, formatCurrency, formatDateShort } from '../api'
 
 interface DetailDrawerProps {
   item: Development | null
@@ -150,13 +150,23 @@ export function DetailDrawer({ item, onClose }: DetailDrawerProps) {
 
         <div className="drawer-actions">
           <a
+            href={buildLearnMoreUrl(item)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-secondary"
+            title={`Look up ${cleanBrandName(item.title, item.city)}`}
+          >
+            <Search size={14} />
+            <span>What is this?</span>
+          </a>
+          <a
             href={mapsUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="btn-secondary"
           >
             <MapPin size={14} />
-            <span>Google Maps</span>
+            <span>Maps</span>
           </a>
           <a
             href={item.sourceUrl}
@@ -165,7 +175,7 @@ export function DetailDrawer({ item, onClose }: DetailDrawerProps) {
             className="btn-primary"
           >
             <ExternalLink size={14} />
-            <span>Official Filing</span>
+            <span>Filing</span>
           </a>
         </div>
       </div>
