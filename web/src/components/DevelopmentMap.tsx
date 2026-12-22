@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
-import { ChevronRight, MapPin, X } from 'lucide-react'
+import { ChevronRight, CircleDashed, MapPin, X } from 'lucide-react'
 import { CATEGORY_META, type Development, type SearchMeta } from '../types'
 import { formatCurrency, formatDateShort } from '../api'
 
@@ -14,6 +14,7 @@ interface DevelopmentMapProps {
   hoveredId: string | null
   onSelect: (item: Development) => void
   onHover: (id: string | null) => void
+  onDrawCircle: (lat: number, lng: number, radiusMiles: number) => void
 }
 
 interface PinGroup {
@@ -33,6 +34,7 @@ export function DevelopmentMap({
   hoveredId,
   onSelect,
   onHover,
+  onDrawCircle,
 }: DevelopmentMapProps) {
   const mapElRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -40,6 +42,10 @@ export function DevelopmentMap({
   const markersRef = useRef<Map<string, L.Marker>>(new Map())
 
   const [activeClusterKey, setActiveClusterKey] = useState<string | null>(null)
+  const [drawMode, setDrawMode] = useState(false)
+  const [liveDrawRadius, setLiveDrawRadius] = useState<number | null>(null)
+  const onDrawCircleRef = useRef(onDrawCircle)
+  onDrawCircleRef.current = onDrawCircle
 
   // Group exact-geocoded items sharing the same building/address (~11m precision)
   const pinGroups = useMemo<PinGroup[]>(() => {
@@ -250,6 +256,100 @@ export function DevelopmentMap({
     }
   }, [selectedId, itemToGroupKey])
 
+  // Interactive click-and-drag circle drawing on the map
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const container = map.getContainer()
+
+    if (!drawMode) {
+      map.dragging.enable()
+      container.style.cursor = ''
+      setLiveDrawRadius(null)
+      return
+    }
+
+    map.dragging.disable()
+    container.style.cursor = 'crosshair'
+    setActiveClusterKey(null)
+
+    let startLatLng: L.LatLng | null = null
+    let previewCircle: L.Circle | null = null
+    let centerDot: L.CircleMarker | null = null
+
+    const onMouseDown = (e: L.LeafletMouseEvent) => {
+      startLatLng = e.latlng
+      centerDot = L.circleMarker(startLatLng, {
+        radius: 5,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: '#c84b24',
+        fillOpacity: 1,
+        interactive: false,
+      }).addTo(map)
+      previewCircle = L.circle(startLatLng, {
+        radius: 200,
+        color: '#c84b24',
+        weight: 2,
+        dashArray: '6 5',
+        fillColor: '#c84b24',
+        fillOpacity: 0.1,
+        interactive: false,
+      }).addTo(map)
+      setLiveDrawRadius(0.2)
+    }
+
+    const onMouseMove = (e: L.LeafletMouseEvent) => {
+      if (!startLatLng || !previewCircle) return
+      const meters = startLatLng.distanceTo(e.latlng)
+      const miles = Math.min(30, Math.max(0.5, meters / 1609.34))
+      previewCircle.setRadius(miles * 1609.34)
+      setLiveDrawRadius(Math.round(miles * 10) / 10)
+    }
+
+    const finishDraw = (e: L.LeafletMouseEvent) => {
+      if (!startLatLng) return
+      const meters = startLatLng.distanceTo(e.latlng)
+      const miles = Math.min(30, Math.max(0.5, Math.round((meters / 1609.34) * 2) / 2))
+      const lat = startLatLng.lat
+      const lng = startLatLng.lng
+
+      if (previewCircle) map.removeLayer(previewCircle)
+      if (centerDot) map.removeLayer(centerDot)
+      startLatLng = null
+      previewCircle = null
+      centerDot = null
+
+      setDrawMode(false)
+      setLiveDrawRadius(null)
+      onDrawCircleRef.current(lat, lng, miles)
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (previewCircle) map.removeLayer(previewCircle)
+        if (centerDot) map.removeLayer(centerDot)
+        setDrawMode(false)
+      }
+    }
+
+    map.on('mousedown', onMouseDown)
+    map.on('mousemove', onMouseMove)
+    map.on('mouseup', finishDraw)
+    window.addEventListener('keydown', onKeyDown)
+
+    return () => {
+      map.off('mousedown', onMouseDown)
+      map.off('mousemove', onMouseMove)
+      map.off('mouseup', finishDraw)
+      window.removeEventListener('keydown', onKeyDown)
+      if (previewCircle) map.removeLayer(previewCircle)
+      if (centerDot) map.removeLayer(centerDot)
+      map.dragging.enable()
+      container.style.cursor = ''
+    }
+  }, [drawMode])
+
   const pinnedCount = useMemo(
     () => pinGroups.reduce((sum, g) => sum + g.items.length, 0),
     [pinGroups]
@@ -268,6 +368,23 @@ export function DevelopmentMap({
           </span>
         )}
       </div>
+
+      <button
+        id="draw-circle-btn"
+        type="button"
+        className={`map-draw-btn ${drawMode ? 'active' : ''}`}
+        onClick={() => setDrawMode((prev) => !prev)}
+        title="Click and drag on the map to draw a custom search circle"
+      >
+        <CircleDashed size={15} />
+        <span>
+          {drawMode
+            ? liveDrawRadius !== null
+              ? `Radius: ${liveDrawRadius.toFixed(1)} mi`
+              : 'Drag on map… (Esc to cancel)'
+            : 'Draw Circle'}
+        </span>
+      </button>
 
       <div id="development-map" ref={mapElRef} className="map-container" />
 

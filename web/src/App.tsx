@@ -169,6 +169,20 @@ export default function App() {
     return sorted
   }, [allItems, curatedOnly, selectedCategory, sourceFilter, keyword, sortBy])
 
+  const handleDrawCircle = (lat: number, lng: number, drawnRadius: number) => {
+    setSelectedItem(null)
+    const customPlace: SavedPlace = {
+      label: `Drawn Area (${lat.toFixed(3)}, ${lng.toFixed(3)})`,
+      city: currentPlace.city,
+      county: currentPlace.county,
+      lat,
+      lng,
+    }
+    setCurrentPlace(customPlace)
+    setRadius(drawnRadius)
+    runSearch(customPlace, drawnRadius, days, false)
+  }
+
   return (
     <div className="app-shell">
       <SearchHeader
@@ -211,6 +225,7 @@ export default function App() {
           hoveredId={hoveredId}
           onSelect={setSelectedItem}
           onHover={setHoveredId}
+          onDrawCircle={handleDrawCircle}
         />
 
         <DevelopmentList

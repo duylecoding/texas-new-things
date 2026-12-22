@@ -119,6 +119,9 @@ export function SearchHeader({
               setInputValue(e.target.value)
               setOpen(true)
             }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setOpen(false)
+            }}
             placeholder="Enter any Texas address, neighborhood, or city..."
             aria-label="Search Texas address"
             autoComplete="off"
@@ -220,10 +223,15 @@ export function SearchHeader({
             value={radius}
             onChange={(e) => onRadiusChange(Number(e.target.value))}
           >
+            {![1, 2, 5, 10, 15, 25].includes(radius) && (
+              <option value={radius}>{radius.toFixed(1)} mi</option>
+            )}
+            <option value={1}>1 mi</option>
             <option value={2}>2 mi</option>
             <option value={5}>5 mi</option>
             <option value={10}>10 mi</option>
             <option value={15}>15 mi</option>
+            <option value={25}>25 mi</option>
           </select>
         </label>
 
