@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  fetchDevelopments,
+  loadLastSearch,
+  loadSavedPlaces,
+  saveLastSearch,
+  savePlaces,
+} from './api'
+import {
+  QUICK_PLACES,
+  type Category,
+  type Development,
+  type DevelopmentsResponse,
+  type SavedPlace,
+} from './types'
+import { SearchHeader } from './components/SearchHeader'
+import { FilterBar } from './components/FilterBar'
+import { DevelopmentMap } from './components/DevelopmentMap'
+import { DevelopmentList, type SortKey } from './components/DevelopmentList'
+import { DetailDrawer } from './components/DetailDrawer'
+
+export default function App() {
+  const initial = useMemo(() => loadLastSearch(), [])
+  const [currentPlace, setCurrentPlace] = useState<SavedPlace>(
+    initial?.place ?? QUICK_PLACES[0]
+  )
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>(() => loadSavedPlaces())
+  const [radius, setRadius] = useState<number>(initial?.radius ?? 5)
+  const [days, setDays] = useState<number>(initial?.days ?? 180)
+
+  const [data, setData] = useState<DevelopmentsResponse | null>(null)
+  const [loading, setLoading] = useState<boolean>(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const [curatedOnly, setCuratedOnly] = useState<boolean>(true)
+  const [selectedCategory, setSelectedCategory] = useState<Category | 'all'>('all')
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'tdlr' | 'tabc'>('all')
+  const [keyword, setKeyword] = useState<string>('')
+  const [sortBy, setSortBy] = useState<SortKey>('newest')
+
+  const [selectedItem, setSelectedItem] = useState<Development | null>(null)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+
+  const abortRef = useRef<AbortController | null>(null)
+
+  const runSearch = useCallback(
+    async (place: SavedPlace, rad: number, lookbackDays: number, refresh = false) => {
+      abortRef.current?.abort()
+      const controller = new AbortController()
+      abortRef.current = controller
+
+      setLoading(true)
+      setError(null)
+      try {
+        const res = await fetchDevelopments(
+          {
+            address: place.label,
+            lat: place.lat || undefined,
+            lng: place.lng || undefined,
+            city: place.city || undefined,
+            county: place.county || undefined,
+            radius: rad,
+            days: lookbackDays,
+            refresh,
+          },
+          controller.signal
+        )
+        setData(res)
+        const resolved: SavedPlace = {
+          label: res.meta.resolvedLabel || place.label,
+          city: res.meta.city || place.city,
+          county: res.meta.county || place.county,
+          lat: res.meta.lat,
+          lng: res.meta.lng,
+        }
+        setCurrentPlace(resolved)
+        saveLastSearch({ place: resolved, radius: rad, days: lookbackDays })
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') return
+        setError((err as Error).message || 'Failed to load Texas filings')
+      } finally {
+        setLoading(false)
+      }
+    },
+    []
+  )
+
+  // Initial pull on page load (remembers last searched address)
+  useEffect(() => {
+    runSearch(currentPlace, radius, days, false)
+    return () => abortRef.current?.abort()
+  }, [])
+
+  const handleSelectPlace = (place: SavedPlace) => {
+    setSelectedItem(null)
+    setCurrentPlace(place)
+    runSearch(place, radius, days, false)
+  }
+
+  const handleSubmitRawAddress = (address: string) => {
+    setSelectedItem(null)
+    const rawPlace: SavedPlace = { label: address, city: '', county: '', lat: 0, lng: 0 }
+    setCurrentPlace(rawPlace)
+    runSearch(rawPlace, radius, days, false)
+  }
+
+  const handleRadiusChange = (r: number) => {
+    setRadius(r)
+    runSearch(currentPlace, r, days, false)
+  }
+
+  const handleDaysChange = (d: number) => {
+    setDays(d)
+    runSearch(currentPlace, radius, d, false)
+  }
+
+  const handleToggleSave = (place: SavedPlace) => {
+    setSavedPlaces((prev) => {
+      const exists = prev.some((p) => p.label.toLowerCase() === place.label.toLowerCase())
+      const next = exists
+        ? prev.filter((p) => p.label.toLowerCase() !== place.label.toLowerCase())
+        : [place, ...prev]
+      savePlaces(next)
+      return next
+    })
+  }
+
+  const allItems = data?.items ?? []
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const item of allItems) {
+      if (sourceFilter === 'tdlr' && item.source !== 'tdlr') continue
+      if (sourceFilter === 'tabc' && item.source === 'tdlr') continue
+      counts[item.category] = (counts[item.category] ?? 0) + 1
+    }
+    return counts
+  }, [allItems, sourceFilter])
+
+  const filteredItems = useMemo(() => {
+    const kw = keyword.trim().toLowerCase()
+    const list = allItems.filter((item) => {
+      if (curatedOnly && !item.isHighlight) return false
+      if (selectedCategory !== 'all' && item.category !== selectedCategory) return false
+      if (sourceFilter === 'tdlr' && item.source !== 'tdlr') return false
+      if (sourceFilter === 'tabc' && item.source === 'tdlr') return false
+      if (kw) {
+        const hay = `${item.title} ${item.subtitle ?? ''} ${item.address} ${item.city} ${
+          item.scopeOfWork ?? ''
+        } ${item.owner ?? ''}`.toLowerCase()
+        if (!hay.includes(kw)) return false
+      }
+      return true
+    })
+
+    const sorted = [...list]
+    if (sortBy === 'closest') {
+      sorted.sort((a, b) => {
+        if (a.approximateLocation !== b.approximateLocation) {
+          return a.approximateLocation ? 1 : -1
+        }
+        return a.distanceMiles - b.distanceMiles
+      })
+    } else if (sortBy === 'budget') {
+      sorted.sort((a, b) => (b.estimatedCost ?? 0) - (a.estimatedCost ?? 0))
+    } else {
+      sorted.sort((a, b) => b.filedDate.localeCompare(a.filedDate))
+    }
+    return sorted
+  }, [allItems, curatedOnly, selectedCategory, sourceFilter, keyword, sortBy])
+
+  return (
+    <div className="app-shell">
+      <SearchHeader
+        currentPlace={currentPlace}
+        savedPlaces={savedPlaces}
+        radius={radius}
+        days={days}
+        loading={loading}
+        onSelectPlace={handleSelectPlace}
+        onSubmitRawAddress={handleSubmitRawAddress}
+        onToggleSave={handleToggleSave}
+        onRadiusChange={handleRadiusChange}
+        onDaysChange={handleDaysChange}
+        onRefresh={() => runSearch(currentPlace, radius, days, true)}
+      />
+
+      <FilterBar
+        curatedOnly={curatedOnly}
+        onToggleCurated={() => {
+          setCuratedOnly((prev) => !prev)
+          setSelectedCategory('all')
+        }}
+        selectedCategory={selectedCategory}
+        onSelectCategory={setSelectedCategory}
+        sourceFilter={sourceFilter}
+        onSelectSource={setSourceFilter}
+        keyword={keyword}
+        onKeywordChange={setKeyword}
+        categoryCounts={categoryCounts}
+      />
+
+      <main className="workspace">
+        <DevelopmentMap
+          centerLat={data?.meta.lat ?? currentPlace.lat}
+          centerLng={data?.meta.lng ?? currentPlace.lng}
+          radiusMiles={radius}
+          items={filteredItems}
+          meta={data?.meta ?? null}
+          selectedId={selectedItem?.id ?? null}
+          hoveredId={hoveredId}
+          onSelect={setSelectedItem}
+          onHover={setHoveredId}
+        />
+
+        <DevelopmentList
+          items={filteredItems}
+          totalCount={allItems.length}
+          loading={loading}
+          error={error}
+          warnings={data?.meta.warnings}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          selectedId={selectedItem?.id ?? null}
+          hoveredId={hoveredId}
+          onSelect={setSelectedItem}
+          onHover={setHoveredId}
+        />
+      </main>
+
+      <DetailDrawer item={selectedItem} onClose={() => setSelectedItem(null)} />
+    </div>
+  )
+}
