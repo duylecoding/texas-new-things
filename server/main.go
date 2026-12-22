@@ -23,9 +23,10 @@ type cachedRegion struct {
 }
 
 type AppServer struct {
-	tdlr     *TDLRClient
-	tabc     *TABCClient
-	geocoder *Geocoder
+	tdlr        *TDLRClient
+	tabc        *TABCClient
+	comptroller *ComptrollerClient
+	geocoder    *Geocoder
 
 	cacheMu sync.RWMutex
 	cache   map[string]cachedRegion
@@ -33,10 +34,11 @@ type AppServer struct {
 
 func NewAppServer() *AppServer {
 	return &AppServer{
-		tdlr:     NewTDLRClient(),
-		tabc:     NewTABCClient(),
-		geocoder: NewGeocoder(),
-		cache:    make(map[string]cachedRegion),
+		tdlr:        NewTDLRClient(),
+		tabc:        NewTABCClient(),
+		comptroller: NewComptrollerClient(),
+		geocoder:    NewGeocoder(),
+		cache:       make(map[string]cachedRegion),
 	}
 }
 
@@ -165,11 +167,13 @@ func (s *AppServer) handleDevelopments(w http.ResponseWriter, r *http.Request) {
 			wg        sync.WaitGroup
 			tdlrItems []Development
 			tabcItems []Development
+			compItems []Development
 			tdlrErr   error
 			tabcErr   error
+			compErr   error
 		)
 
-		wg.Add(2)
+		wg.Add(3)
 		go func() {
 			defer wg.Done()
 			tdlrItems, tdlrErr = s.tdlr.Search(ctx, city, county, days, radius)
@@ -177,6 +181,10 @@ func (s *AppServer) handleDevelopments(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer wg.Done()
 			tabcItems, tabcErr = s.tabc.Search(ctx, city, county, days)
+		}()
+		go func() {
+			defer wg.Done()
+			compItems, compErr = s.comptroller.Search(ctx, city, days, 45)
 		}()
 		wg.Wait()
 
@@ -186,10 +194,14 @@ func (s *AppServer) handleDevelopments(w http.ResponseWriter, r *http.Request) {
 		if tabcErr != nil {
 			warnings = append(warnings, "TABC partially unavailable: "+tabcErr.Error())
 		}
+		if compErr != nil {
+			warnings = append(warnings, "Texas Comptroller partially unavailable: "+compErr.Error())
+		}
 
-		rawItems = make([]Development, 0, len(tdlrItems)+len(tabcItems))
+		rawItems = make([]Development, 0, len(tdlrItems)+len(tabcItems)+len(compItems))
 		rawItems = append(rawItems, tdlrItems...)
 		rawItems = append(rawItems, tabcItems...)
+		rawItems = append(rawItems, compItems...)
 
 		// Batch geocode all addresses
 		s.geocoder.BatchGeocode(ctx, rawItems, lat, lng)

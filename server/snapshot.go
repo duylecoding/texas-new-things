@@ -195,6 +195,39 @@ func (s *AppServer) exportSnapshot(outputPath string, days int) error {
 	}
 	tabcWg.Wait()
 
+	// 4. Collect Texas Comptroller new sales tax permits (catches coffee shops, gyms, retail & non-alcohol restaurants)
+	var compMu sync.Mutex
+	var compWg sync.WaitGroup
+	compSem := make(chan struct{}, 4)
+	for _, tc := range defaultSnapshotCounties {
+		for _, cityName := range tc.Cities {
+			compWg.Add(1)
+			go func(cName, countyName string) {
+				defer compWg.Done()
+				compSem <- struct{}{}
+				defer func() { <-compSem }()
+				limit := 30
+				if strings.EqualFold(cName, "Leander") {
+					limit = 45
+				}
+				items, err := s.comptroller.Search(ctx, cName, days, limit)
+				if err != nil {
+					log.Printf("warning: Comptroller city %s failed: %v", cName, err)
+					return
+				}
+				for i := range items {
+					if items[i].County == "" {
+						items[i].County = countyName
+					}
+				}
+				compMu.Lock()
+				allItems = append(allItems, items...)
+				compMu.Unlock()
+			}(cityName, tc.Name)
+		}
+	}
+	compWg.Wait()
+
 	log.Printf("geocoding %d total items via ArcGIS World Geocoder...", len(allItems))
 	matched := s.geocoder.BatchGeocodeArcGIS(ctx, allItems, 16)
 

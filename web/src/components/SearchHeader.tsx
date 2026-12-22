@@ -102,7 +102,7 @@ export function SearchHeader({
         </div>
         <div className="brand-text">
           <h1>Texas New Things</h1>
-          <span>TDLR Construction &amp; TABC Live Filings</span>
+          <span>TDLR · TABC · Texas Sales Tax Filings</span>
         </div>
       </div>
 

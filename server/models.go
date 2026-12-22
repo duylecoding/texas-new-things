@@ -18,6 +18,7 @@ const (
 	SourceTDLR        Source = "tdlr"
 	SourceTABCPending Source = "tabc_pending"
 	SourceTABCActive  Source = "tabc_active"
+	SourceComptroller Source = "comptroller"
 )
 
 type LocationSuggestion struct {

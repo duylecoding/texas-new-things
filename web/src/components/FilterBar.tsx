@@ -6,8 +6,8 @@ interface FilterBarProps {
   onToggleCurated: () => void
   selectedCategory: Category | 'all'
   onSelectCategory: (cat: Category | 'all') => void
-  sourceFilter: 'all' | 'tdlr' | 'tabc'
-  onSelectSource: (src: 'all' | 'tdlr' | 'tabc') => void
+  sourceFilter: 'all' | 'tdlr' | 'tabc' | 'comptroller'
+  onSelectSource: (src: 'all' | 'tdlr' | 'tabc' | 'comptroller') => void
   keyword: string
   onKeywordChange: (val: string) => void
   categoryCounts: Record<string, number>
@@ -91,7 +91,7 @@ export function FilterBar({
         onClick={() => onSelectSource('all')}
       >
         <Filter size={12} />
-        <span>Both Sources</span>
+        <span>All Sources</span>
       </button>
       <button
         id="source-tdlr-btn"
@@ -108,6 +108,16 @@ export function FilterBar({
         onClick={() => onSelectSource(sourceFilter === 'tabc' ? 'all' : 'tabc')}
       >
         <span>TABC Alcohol</span>
+      </button>
+      <button
+        id="source-comptroller-btn"
+        type="button"
+        className={`chip ${sourceFilter === 'comptroller' ? 'active' : ''}`}
+        onClick={() =>
+          onSelectSource(sourceFilter === 'comptroller' ? 'all' : 'comptroller')
+        }
+      >
+        <span>Sales Tax</span>
       </button>
 
       <div className="filter-search">

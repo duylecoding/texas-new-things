@@ -34,7 +34,7 @@ export default function App() {
 
   const [curatedOnly, setCuratedOnly] = useState<boolean>(true)
   const [selectedCategory, setSelectedCategory] = useState<Category | 'all'>('all')
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'tdlr' | 'tabc'>('all')
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'tdlr' | 'tabc' | 'comptroller'>('all')
   const [keyword, setKeyword] = useState<string>('')
   const [sortBy, setSortBy] = useState<SortKey>('newest')
 
@@ -127,11 +127,17 @@ export default function App() {
 
   const allItems = data?.items ?? []
 
+  const matchesSource = (src: Development['source']) => {
+    if (sourceFilter === 'all') return true
+    if (sourceFilter === 'tdlr') return src === 'tdlr'
+    if (sourceFilter === 'tabc') return src === 'tabc_pending' || src === 'tabc_active'
+    return src === 'comptroller'
+  }
+
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {}
     for (const item of allItems) {
-      if (sourceFilter === 'tdlr' && item.source !== 'tdlr') continue
-      if (sourceFilter === 'tabc' && item.source === 'tdlr') continue
+      if (!matchesSource(item.source)) continue
       counts[item.category] = (counts[item.category] ?? 0) + 1
     }
     return counts
@@ -142,8 +148,7 @@ export default function App() {
     const list = allItems.filter((item) => {
       if (curatedOnly && !item.isHighlight) return false
       if (selectedCategory !== 'all' && item.category !== selectedCategory) return false
-      if (sourceFilter === 'tdlr' && item.source !== 'tdlr') return false
-      if (sourceFilter === 'tabc' && item.source === 'tdlr') return false
+      if (!matchesSource(item.source)) return false
       if (kw) {
         const hay = `${item.title} ${item.subtitle ?? ''} ${item.address} ${item.city} ${
           item.scopeOfWork ?? ''

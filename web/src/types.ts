@@ -7,7 +7,7 @@ export type Category =
   | 'office_industrial'
   | 'civic_other'
 
-export type Source = 'tdlr' | 'tabc_pending' | 'tabc_active'
+export type Source = 'tdlr' | 'tabc_pending' | 'tabc_active' | 'comptroller'
 
 export interface LocationSuggestion {
   label: string
