@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
+import { ChevronRight, MapPin, X } from 'lucide-react'
 import { CATEGORY_META, type Development, type SearchMeta } from '../types'
-import { formatCurrency } from '../api'
+import { formatCurrency, formatDateShort } from '../api'
 
 interface DevelopmentMapProps {
   centerLat: number
@@ -13,6 +14,13 @@ interface DevelopmentMapProps {
   hoveredId: string | null
   onSelect: (item: Development) => void
   onHover: (id: string | null) => void
+}
+
+interface PinGroup {
+  key: string
+  lat: number
+  lng: number
+  items: Development[]
 }
 
 export function DevelopmentMap({
@@ -30,6 +38,50 @@ export function DevelopmentMap({
   const mapRef = useRef<L.Map | null>(null)
   const layerGroupRef = useRef<L.LayerGroup | null>(null)
   const markersRef = useRef<Map<string, L.Marker>>(new Map())
+
+  const [activeClusterKey, setActiveClusterKey] = useState<string | null>(null)
+
+  // Group exact-geocoded items sharing the same building/address (~11m precision)
+  const pinGroups = useMemo<PinGroup[]>(() => {
+    const map = new Map<string, PinGroup>()
+    for (const item of items) {
+      if (item.approximateLocation || !item.lat || !item.lng) continue
+      const key = `${item.lat.toFixed(4)},${item.lng.toFixed(4)}`
+      const existing = map.get(key)
+      if (existing) {
+        existing.items.push(item)
+      } else {
+        map.set(key, { key, lat: item.lat, lng: item.lng, items: [item] })
+      }
+    }
+    return Array.from(map.values())
+  }, [items])
+
+  const activeCluster = useMemo(
+    () => (activeClusterKey ? pinGroups.find((g) => g.key === activeClusterKey) ?? null : null),
+    [activeClusterKey, pinGroups]
+  )
+
+  // Map each item ID to its group key so hover/select highlights the right pin
+  const itemToGroupKey = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const g of pinGroups) {
+      for (const it of g.items) {
+        m.set(it.id, g.key)
+      }
+    }
+    return m
+  }, [pinGroups])
+
+  // Close cluster popout on Escape
+  useEffect(() => {
+    if (!activeClusterKey) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveClusterKey(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeClusterKey])
 
   // Initialize Leaflet map once
   useEffect(() => {
@@ -55,6 +107,8 @@ export function DevelopmentMap({
       }
     ).addTo(map)
 
+    map.on('click', () => setActiveClusterKey(null))
+
     layerGroupRef.current = L.layerGroup().addTo(map)
     mapRef.current = map
 
@@ -65,13 +119,32 @@ export function DevelopmentMap({
     }
   }, [])
 
-  // Update center, radius circle, and development markers
+  const makePinIcon = (group: PinGroup, isActive: boolean) => {
+    if (group.items.length === 1) {
+      const item = group.items[0]
+      const cat = CATEGORY_META[item.category] ?? CATEGORY_META.mixed_use
+      return L.divIcon({
+        className: '',
+        html: `<div class="tnt-marker-pin ${isActive ? 'active' : ''}" style="background:${cat.color};"></div>`,
+        iconSize: [16, 16],
+        iconAnchor: [8, 8],
+      })
+    }
+    return L.divIcon({
+      className: '',
+      html: `<div class="tnt-cluster-pin ${isActive ? 'active' : ''}">${group.items.length}</div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+    })
+  }
+
+  // Update center, radius circle, and markers
   useEffect(() => {
     const map = mapRef.current
-    const group = layerGroupRef.current
-    if (!map || !group) return
+    const groupLayer = layerGroupRef.current
+    if (!map || !groupLayer) return
 
-    group.clearLayers()
+    groupLayer.clearLayers()
     markersRef.current.clear()
 
     const radiusMeters = radiusMiles * 1609.34
@@ -83,9 +156,8 @@ export function DevelopmentMap({
       fillColor: '#c84b24',
       fillOpacity: 0.04,
       interactive: false,
-    }).addTo(group)
+    }).addTo(groupLayer)
 
-    // Home / searched address pin
     const homeIcon = L.divIcon({
       className: '',
       html: `<div class="tnt-home-pin"></div>`,
@@ -97,85 +169,97 @@ export function DevelopmentMap({
         direction: 'top',
         offset: [0, -10],
       })
-      .addTo(group)
+      .addTo(groupLayer)
 
-    items.forEach((item) => {
-      if (item.approximateLocation || !item.lat || !item.lng) {
-        return
+    pinGroups.forEach((group) => {
+      const isActive =
+        group.key === activeClusterKey ||
+        group.items.some((it) => it.id === selectedId || it.id === hoveredId)
+
+      let tooltipHtml: string
+      if (group.items.length === 1) {
+        const item = group.items[0]
+        const cat = CATEGORY_META[item.category] ?? CATEGORY_META.mixed_use
+        const costStr = item.estimatedCost ? ` · ${formatCurrency(item.estimatedCost)}` : ''
+        tooltipHtml = `<strong>${item.title}</strong><br/><span style="color:#545d69">${cat.label}${costStr}</span>`
+      } else {
+        const preview = group.items
+          .slice(0, 3)
+          .map((it) => it.title)
+          .join(', ')
+        const more = group.items.length > 3 ? ` +${group.items.length - 3} more` : ''
+        tooltipHtml = `<strong>${group.items.length} filings at this location</strong><br/><span style="color:#545d69">${preview}${more}</span>`
       }
-      const lat = item.lat
-      const lng = item.lng
 
-      const cat = CATEGORY_META[item.category] ?? CATEGORY_META.mixed_use
-      const isActive = item.id === selectedId || item.id === hoveredId
-      const icon = L.divIcon({
-        className: '',
-        html: `<div class="tnt-marker-pin ${isActive ? 'active' : ''}" style="background:${cat.color};"></div>`,
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
+      const marker = L.marker([group.lat, group.lng], {
+        icon: makePinIcon(group, isActive),
+        zIndexOffset: isActive ? 900 : group.items.length > 1 ? 300 : 100,
       })
+        .bindTooltip(tooltipHtml, {
+          direction: 'top',
+          offset: [0, group.items.length > 1 ? -14 : -10],
+        })
+        .on('click', (e) => {
+          L.DomEvent.stopPropagation(e)
+          if (group.items.length === 1) {
+            setActiveClusterKey(null)
+            onSelect(group.items[0])
+          } else {
+            setActiveClusterKey((prev) => (prev === group.key ? null : group.key))
+            map.panTo([group.lat, group.lng], { animate: true, duration: 0.3 })
+          }
+        })
+        .on('mouseover', () => {
+          if (group.items.length === 1) onHover(group.items[0].id)
+        })
+        .on('mouseout', () => {
+          if (group.items.length === 1) onHover(null)
+        })
+        .addTo(groupLayer)
 
-      const costStr = item.estimatedCost ? ` · ${formatCurrency(item.estimatedCost)}` : ''
-      const marker = L.marker([lat, lng], {
-        icon,
-        zIndexOffset: isActive ? 900 : 100,
-      })
-        .bindTooltip(
-          `<strong>${item.title}</strong><br/><span style="color:#545d69">${cat.label}${costStr}</span>`,
-          { direction: 'top', offset: [0, -10] }
-        )
-        .on('click', () => onSelect(item))
-        .on('mouseover', () => onHover(item.id))
-        .on('mouseout', () => onHover(null))
-        .addTo(group)
-
-      markersRef.current.set(item.id, marker)
+      markersRef.current.set(group.key, marker)
     })
 
-    // Fit map cleanly to the radius circle whenever location/radius changes
     const bounds = circle.getBounds()
     if (bounds.isValid()) {
       map.fitBounds(bounds, { padding: [26, 26], maxZoom: 13 })
     }
-  }, [centerLat, centerLng, radiusMiles, items])
+  }, [centerLat, centerLng, radiusMiles, pinGroups])
 
   // Lightweight marker active-state highlight without resetting map zoom
   useEffect(() => {
-    items.forEach((item) => {
-      const marker = markersRef.current.get(item.id)
+    pinGroups.forEach((group) => {
+      const marker = markersRef.current.get(group.key)
       if (!marker) return
-      const cat = CATEGORY_META[item.category] ?? CATEGORY_META.mixed_use
-      const isActive = item.id === selectedId || item.id === hoveredId
-      marker.setIcon(
-        L.divIcon({
-          className: '',
-          html: `<div class="tnt-marker-pin ${isActive ? 'active' : ''}" style="background:${cat.color};${
-            item.approximateLocation ? 'opacity:0.8;' : ''
-          }"></div>`,
-          iconSize: [16, 16],
-          iconAnchor: [8, 8],
-        })
-      )
-      marker.setZIndexOffset(isActive ? 900 : 100)
+      const isActive =
+        group.key === activeClusterKey ||
+        group.items.some((it) => it.id === selectedId || it.id === hoveredId)
+      marker.setIcon(makePinIcon(group, isActive))
+      marker.setZIndexOffset(isActive ? 900 : group.items.length > 1 ? 300 : 100)
     })
-  }, [selectedId, hoveredId, items])
+  }, [selectedId, hoveredId, activeClusterKey, pinGroups])
 
   // Pan smoothly to selected marker
   useEffect(() => {
     if (!selectedId || !mapRef.current) return
-    const marker = markersRef.current.get(selectedId)
+    const gKey = itemToGroupKey.get(selectedId)
+    if (!gKey) return
+    const marker = markersRef.current.get(gKey)
     if (marker) {
       mapRef.current.panTo(marker.getLatLng(), { animate: true, duration: 0.35 })
     }
-  }, [selectedId])
+  }, [selectedId, itemToGroupKey])
+
+  const pinnedCount = useMemo(
+    () => pinGroups.reduce((sum, g) => sum + g.items.length, 0),
+    [pinGroups]
+  )
 
   return (
     <section className="map-pane" aria-label="Interactive Texas development map">
       <div className="map-overlay-pill">
         <strong>{meta?.resolvedLabel || 'Texas'}</strong>
-        <span>
-          {items.length} shown
-        </span>
+        <span>{pinnedCount} pinned</span>
         {meta && (
           <span className="mono">
             {meta.cached
@@ -184,7 +268,79 @@ export function DevelopmentMap({
           </span>
         )}
       </div>
+
       <div id="development-map" ref={mapElRef} className="map-container" />
+
+      {activeCluster && (
+        <div
+          id="cluster-popout"
+          className="cluster-popout"
+          role="dialog"
+          aria-label={`${activeCluster.items.length} filings at this location`}
+        >
+          <div className="cluster-popout-header">
+            <div>
+              <div className="cluster-popout-title">
+                {activeCluster.items.length} filings at this location
+              </div>
+              <div className="cluster-popout-addr">
+                <MapPin size={12} />
+                <span>
+                  {activeCluster.items[0].address
+                    ? `${activeCluster.items[0].address}, ${activeCluster.items[0].city}`
+                    : `${activeCluster.items[0].city}, TX`}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setActiveClusterKey(null)}
+              aria-label="Close location list"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="cluster-popout-list">
+            {activeCluster.items.map((item) => {
+              const cat = CATEGORY_META[item.category] ?? CATEGORY_META.mixed_use
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`cluster-popout-item ${item.id === selectedId ? 'selected' : ''}`}
+                  onClick={() => onSelect(item)}
+                  onMouseEnter={() => onHover(item.id)}
+                  onMouseLeave={() => onHover(null)}
+                >
+                  <span
+                    className="cluster-item-dot"
+                    style={{ backgroundColor: cat.color }}
+                  />
+                  <div className="cluster-item-body">
+                    <div className="cluster-item-name">{item.title}</div>
+                    <div className="cluster-item-meta">
+                      <span>{cat.label}</span>
+                      <span>·</span>
+                      <span>{item.sourceLabel}</span>
+                      {item.estimatedCost ? (
+                        <>
+                          <span>·</span>
+                          <span className="mono">{formatCurrency(item.estimatedCost)}</span>
+                        </>
+                      ) : null}
+                      <span>·</span>
+                      <span className="mono">{formatDateShort(item.filedDate)}</span>
+                    </div>
+                  </div>
+                  <ChevronRight size={15} className="cluster-item-chevron" />
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </section>
   )
 }
