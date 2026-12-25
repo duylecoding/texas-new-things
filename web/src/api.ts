@@ -169,7 +169,28 @@ async function fetchDevelopmentsStatic(
   let tdlrCount = 0
   let tabcCount = 0
 
-  for (const raw of snap.items) {
+  const staleGISStatuses = [
+    'completed',
+    'fully leased',
+    'opening spring 2026',
+    'opening summer 2026',
+    'opening fall 2026',
+    'delivering in q2 2026',
+    'anticipated for q3 2025',
+  ]
+
+  for (const rawItem of snap.items) {
+    let raw = rawItem
+    if (raw.source === 'city_gis' && raw.id.startsWith('gis-leander-')) {
+      const st = (raw.status || '').toLowerCase()
+      if (staleGISStatuses.some((term) => st.includes(term))) {
+        continue
+      }
+      if (raw.filedDate) {
+        raw = { ...raw, filedDate: '' }
+      }
+    }
+
     if (raw.filedDate && raw.filedDate < cutoffIso) continue
 
     if (!raw.approximateLocation && raw.lat && raw.lng) {

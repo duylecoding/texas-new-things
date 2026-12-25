@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -46,8 +45,10 @@ func (s *AppServer) exportSnapshot(outputPath string, days int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
+	tdlrAvailable := true
 	if err := s.tdlr.EnsureLookups(ctx); err != nil {
-		return fmt.Errorf("load TDLR lookups: %w", err)
+		log.Printf("warning: TDLR unavailable (%v); continuing with TABC, Comptroller, City GIS, and News", err)
+		tdlrAvailable = false
 	}
 
 	since := time.Now().AddDate(0, 0, -days).Format("01/02/2006")
@@ -55,19 +56,37 @@ func (s *AppServer) exportSnapshot(outputPath string, days int) error {
 	var rawTDLR []tdlrListItem
 
 	// 1. Collect TDLR list items politely (sequentially to avoid hammering TDLR)
-	for _, tc := range defaultSnapshotCounties {
-		for _, city := range tc.Cities {
-			if cid := s.tdlr.lookupCityID(city); cid != "" {
-				limit := 35
-				if strings.EqualFold(city, "Leander") {
-					limit = 60
+	if tdlrAvailable {
+		for _, tc := range defaultSnapshotCounties {
+			for _, city := range tc.Cities {
+				if cid := s.tdlr.lookupCityID(city); cid != "" {
+					limit := 35
+					if strings.EqualFold(city, "Leander") {
+						limit = 60
+					}
+					items, err := s.tdlr.queryProjects(ctx, map[string]string{
+						"LocationCity":          cid,
+						"RegistrationDateBegin": since,
+					}, limit)
+					if err != nil {
+						log.Printf("warning: TDLR city %s failed: %v", city, err)
+						continue
+					}
+					for _, it := range items {
+						if it.ProjectNumber != "" && !seenTDLR[it.ProjectNumber] {
+							seenTDLR[it.ProjectNumber] = true
+							rawTDLR = append(rawTDLR, it)
+						}
+					}
 				}
+			}
+			if countyID := s.tdlr.lookupCountyID(tc.Name); countyID != "" {
 				items, err := s.tdlr.queryProjects(ctx, map[string]string{
-					"LocationCity":          cid,
+					"LocationCounty":        countyID,
 					"RegistrationDateBegin": since,
-				}, limit)
+				}, 30)
 				if err != nil {
-					log.Printf("warning: TDLR city %s failed: %v", city, err)
+					log.Printf("warning: TDLR county %s failed: %v", tc.Name, err)
 					continue
 				}
 				for _, it := range items {
@@ -75,22 +94,6 @@ func (s *AppServer) exportSnapshot(outputPath string, days int) error {
 						seenTDLR[it.ProjectNumber] = true
 						rawTDLR = append(rawTDLR, it)
 					}
-				}
-			}
-		}
-		if countyID := s.tdlr.lookupCountyID(tc.Name); countyID != "" {
-			items, err := s.tdlr.queryProjects(ctx, map[string]string{
-				"LocationCounty":        countyID,
-				"RegistrationDateBegin": since,
-			}, 30)
-			if err != nil {
-				log.Printf("warning: TDLR county %s failed: %v", tc.Name, err)
-				continue
-			}
-			for _, it := range items {
-				if it.ProjectNumber != "" && !seenTDLR[it.ProjectNumber] {
-					seenTDLR[it.ProjectNumber] = true
-					rawTDLR = append(rawTDLR, it)
 				}
 			}
 		}
