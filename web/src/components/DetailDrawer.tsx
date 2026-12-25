@@ -68,7 +68,7 @@ export function DetailDrawer({ item, onClose }: DetailDrawerProps) {
             </div>
             <div className="stat-box">
               <div className="label">Filed Date</div>
-              <div className="value">{formatDateShort(item.filedDate) || 'N/A'}</div>
+              <div className="value">{formatDateShort(item.filedDate) || 'Ongoing'}</div>
             </div>
             <div className="stat-box">
               <div className="label">Est. Completion</div>

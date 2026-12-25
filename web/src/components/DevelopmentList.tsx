@@ -172,7 +172,9 @@ export function DevelopmentList({
                           size={11}
                           style={{ verticalAlign: '-1px', marginRight: 4 }}
                         />
-                        Filed {formatDateShort(item.filedDate)}
+                        {item.filedDate
+                          ? `Filed ${formatDateShort(item.filedDate)}`
+                          : 'City Map · Ongoing'}
                       </span>
                       {item.completionDate ? (
                         <span>Est. {item.completionDate}</span>

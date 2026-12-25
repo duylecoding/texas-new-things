@@ -69,13 +69,26 @@ func (c *CityGISClient) FetchLeanderProjects(ctx context.Context) ([]Development
 		return nil, err
 	}
 
-	today := time.Now().Format("2006-01-02")
 	devs := make([]Development, 0, len(parsed.Features))
 
 	for _, f := range parsed.Features {
 		a := f.Attributes
 		title := strings.TrimSpace(a.Project)
 		if title == "" {
+			continue
+		}
+
+		statusLower := strings.ToLower(strings.TrimSpace(a.Status))
+		if containsAny(
+			statusLower,
+			"completed",
+			"fully leased",
+			"opening spring 2026",
+			"opening summer 2026",
+			"opening fall 2026",
+			"delivering in q2 2026",
+			"anticipated for q3 2025",
+		) {
 			continue
 		}
 
@@ -134,7 +147,7 @@ func (c *CityGISClient) FetchLeanderProjects(ctx context.Context) ([]Development
 			Lat:                 lat,
 			Lng:                 lng,
 			ApproximateLocation: lat == 0 || lng == 0,
-			FiledDate:           today,
+			FiledDate:           "",
 			Status:              strings.TrimSpace(a.Status),
 			ScopeOfWork:         scope,
 			BrochureURL:         brochure,
